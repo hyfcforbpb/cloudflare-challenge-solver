@@ -15,8 +15,6 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
-  # v8 crate downloads a prebuilt static lib; cache it between runs
-  RUSTY_V8_MIRROR: ${{ vars.RUSTY_V8_MIRROR || '' }}
 
 jobs:
   build:
@@ -42,7 +40,7 @@ jobs:
             archive: tar.gz
 
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 90
 
     steps:
       - uses: actions/checkout@v4
@@ -52,21 +50,61 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
-      - name: Install clang (Windows)
+      # ── LLVM 21 + libclang (bindgen requirement) ──────────────────────
+      - name: Install LLVM 21 (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc
+          echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-21 main" | sudo tee /etc/apt/sources.list.d/llvm21.list
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-21 libclang-21-dev
+          echo "LIBCLANG_PATH=/usr/lib/llvm-21/lib" >> "$GITHUB_ENV"
+          echo "/usr/lib/llvm-21/bin" >> "$GITHUB_PATH"
+
+      - name: Install LLVM 21 (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          # v8 build needs clang for bindgen; windows-latest already ships LLVM
-          $llvm = "C:\Program Files\LLVM\bin"
-          if (Test-Path $llvm) { Add-Content $env:GITHUB_PATH $llvm }
+          $url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-21.1.0/LLVM-21.1.0-win64.exe"
+          $out = "$env:TEMP\llvm21.exe"
+          Invoke-WebRequest -Uri $url -OutFile $out -UseBasicParsing
+          Start-Process -FilePath $out -ArgumentList "/S" -Wait
+          $llvmBin = "C:\Program Files\LLVM\bin"
+          Add-Content $env:GITHUB_PATH $llvmBin
+          "LIBCLANG_PATH=C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           clang --version
 
+      # ── cmake (btls-sys / BoringSSL build) ────────────────────────────
+      - name: Install cmake (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install cmake --installargs 'ADD_CMAKE_TO_PATH=System' -y --no-progress
+          refreshenv
+          cmake --version
+
+      - name: Install cmake (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y --no-install-recommends cmake ninja-build
+          cmake --version
+
+      # ── Other Linux build deps ────────────────────────────────────────
       - name: Install Linux deps
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential pkg-config libssl-dev clang
+            build-essential pkg-config libssl-dev python3
+
+      # ── NASM (BoringSSL asm on Windows) ───────────────────────────────
+      - name: Install NASM (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install nasm -y --no-progress
+          refreshenv
+          nasm -v
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
