@@ -64,47 +64,36 @@ jobs:
 
       - name: Install LLVM 21 (Windows)
         if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-21.1.0/LLVM-21.1.0-win64.exe"
-          $out = "$env:TEMP\llvm21.exe"
-          Invoke-WebRequest -Uri $url -OutFile $out -UseBasicParsing
-          Start-Process -FilePath $out -ArgumentList "/S" -Wait
-          $llvmBin = "C:\Program Files\LLVM\bin"
-          Add-Content $env:GITHUB_PATH $llvmBin
-          "LIBCLANG_PATH=C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          clang --version
+        uses: KyleMayes/install-llvm-action@v2
+        with:
+          version: "21"
+          directory: ${{ runner.temp }}/llvm21
 
-      # ── cmake (btls-sys / BoringSSL build) ────────────────────────────
-      - name: Install cmake (Windows)
+      - name: Set LIBCLANG_PATH (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          choco install cmake --installargs 'ADD_CMAKE_TO_PATH=System' -y --no-progress
+          $libclang = "${{ runner.temp }}\llvm21\bin"
+          "LIBCLANG_PATH=$libclang" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Add-Content $env:GITHUB_PATH $libclang
+          clang --version
+
+      # ── cmake + NASM (btls-sys / BoringSSL build) ────────────────────
+      - name: Install build tools (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install cmake nasm -y --no-progress --installargs 'ADD_CMAKE_TO_PATH=System'
           refreshenv
           cmake --version
+          nasm -v
 
-      - name: Install cmake (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get install -y --no-install-recommends cmake ninja-build
-          cmake --version
-
-      # ── Other Linux build deps ────────────────────────────────────────
-      - name: Install Linux deps
+      - name: Install build tools (Linux)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get install -y --no-install-recommends \
-            build-essential pkg-config libssl-dev python3
-
-      # ── NASM (BoringSSL asm on Windows) ───────────────────────────────
-      - name: Install NASM (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          choco install nasm -y --no-progress
-          refreshenv
-          nasm -v
+            cmake ninja-build build-essential pkg-config libssl-dev python3
+          cmake --version
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
